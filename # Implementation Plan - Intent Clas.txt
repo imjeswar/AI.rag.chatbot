@@ -1,0 +1,67 @@
+# Implementation Plan - Intent Classification & Grounded Response Layer
+
+The goal is to implement an intelligent intent classification layer that automatically categorizes user queries (Interview, Technical, Summary, or Factual/Search) and adapts the RAG retrieval limits, system prompts, and response styles accordingly. Additionally, we will calculate and return a structured **Confidence Reason** explaining the retrieval accuracy and context alignment.
+
+## User Review Required
+
+> [!IMPORTANT]
+> - **Schema Migration**: We will add a new `confidence_reason` field to the database `Message` table and API models. On startup, we will execute a SQL command (`ALTER TABLE messages ADD COLUMN confidence_reason VARCHAR`) to automatically migrate the SQLite database without losing data.
+> - **Intent Classification latency**: We will use a fast Hybrid Intent Classifier (Rule-based keywords + lightweight LLM classification fallback) to keep latencies low.
+
+## Proposed Changes
+
+### Backend Components
+
+---
+
+#### [MODIFY] [database/models.py](file:///c:/Users/jeswa/OneDrive/Desktop/ai%20assis/backend/database/models.py)
+- Add `confidence_reason = Column(Text, nullable=True)` to the `Message` model.
+
+#### [MODIFY] [main.py](file:///c:/Users/jeswa/OneDrive/Desktop/ai%20assis/backend/main.py)
+- On startup inside `lifespan`, run a SQL command to alter the `messages` table and add `confidence_reason` if it doesn't already exist.
+
+#### [MODIFY] [models/schemas.py](file:///c:/Users/jeswa/OneDrive/Desktop/ai%20assis/backend/models/schemas.py)
+- Add `confidence_reason: Optional[str] = None` to `ChatResponse` and `MessageResponse`.
+
+#### [MODIFY] [rag/prompts/templates.py](file:///c:/Users/jeswa/OneDrive/Desktop/ai%20assis/backend/rag/prompts/templates.py)
+- Define specific system prompts for each mode:
+  - `INTERVIEW_SYSTEM_PROMPT`: First-person voice, candidate-focused, concise (~120-150 words).
+  - `TECHNICAL_SYSTEM_PROMPT`: Focuses on architecture, code libraries, databases, and ML details.
+  - `SUMMARY_SYSTEM_PROMPT`: Formats as key bullet points, main topics, and metrics.
+  - `FACTUAL_SYSTEM_PROMPT`: Standard RAG direct factual grounding.
+
+#### [MODIFY] [rag/chat/orchestrator.py](file:///c:/Users/jeswa/OneDrive/Desktop/ai%20assis/backend/rag/chat/orchestrator.py)
+- Implement `classify_intent(question: str) -> str` using a hybrid rule-based keyword check and a quick LLM classification fallback.
+- Set retrieval chunk counts dynamically based on intent:
+  - `interview` / `summary`: Retrieve top 2-3 chunks to avoid prompt bloat and copy-pasting.
+  - `technical` / `factual`: Retrieve top 4-5 chunks.
+- Format the prompt by choosing the corresponding system prompt for the classified intent.
+- Calculate the confidence score and populate a structured `confidence_reason` based on chunk matches and alignment.
+- Return `confidence_reason` in the response dict.
+
+#### [MODIFY] [routes/chat.py](file:///c:/Users/jeswa/OneDrive/Desktop/ai%20assis/backend/routes/chat.py)
+- Pass `confidence_reason` in the metadata payload of `/chat/stream` SSE stream and save it to the DB.
+- Handle `confidence_reason` in the sync `/chat/` route and save it to the DB.
+
+---
+
+### Frontend Components
+
+---
+
+#### [MODIFY] [app/page.tsx](file:///c:/Users/jeswa/OneDrive/Desktop/ai%20assis/frontend/src/app/page.tsx)
+- Update `Message` interface to include `confidence_reason?: string`.
+- Read `confidence_reason` from the `/chat/stream` response.
+- Render the `confidence_reason` text directly in the chat bubble under the confidence score pill.
+
+## Verification Plan
+
+### Automated Tests
+- Restart the backend server and verify successful table modification.
+- Query `/api/chat/stream` with:
+  - An interview question: `explain this project for interview` (verify first-person candidate style).
+  - A technical question: `explain face-api and tensorflow packages` (verify technical detail style).
+  - A summary question: `summarize this pdf` (verify clean bullet points summary style).
+
+### Manual Verification
+- Test in browser, verify that the confidence reasons (e.g. `✓ Retrieved from 5 document chunks`) display correctly under the message bubbles.
