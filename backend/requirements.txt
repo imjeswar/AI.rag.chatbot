@@ -19,3 +19,4 @@ numpy
 email-validator
 Pillow>=10.3.0
 pytesseract>=0.3.10
+youtube-transcript-api
