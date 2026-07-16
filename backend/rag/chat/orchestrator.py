@@ -69,7 +69,7 @@ class RAGChatOrchestrator:
         technical_keywords = ["code", "architecture", "database", "implementation", "tech stack", "framework", "schema", "how is it built", "ssd mobilenet", "embeddings", "vector store", "rag", "resnet", "tesseract"]
         
         # Determine if it requires knowledge base
-        knowledge_references = ["document", "pdf", "file", "csv", "transcript", "text", "page", "chapter", "read", "uploaded", "project"]
+        knowledge_references = ["document", "pdf", "file", "csv", "transcript", "text", "page", "chapter", "read", "uploaded", "project", "resume", "cv", "portfolio", "job", "role"]
         
         # Keyword-based classifications
         if any(kw in q_clean for kw in interview_keywords):

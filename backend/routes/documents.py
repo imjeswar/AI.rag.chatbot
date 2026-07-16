@@ -137,7 +137,6 @@ async def upload_document(
     # 4. Trigger processing in the background
     background_tasks.add_task(
         process_and_index_document,
-        db=db,
         document_id=db_doc.id,
         user_id=current_user.id
     )
@@ -242,7 +241,6 @@ async def upload_url(
     # Trigger indexing in background
     background_tasks.add_task(
         process_and_index_document,
-        db=db,
         document_id=db_doc.id,
         user_id=current_user.id
     )

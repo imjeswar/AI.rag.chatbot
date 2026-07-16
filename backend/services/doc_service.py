@@ -10,10 +10,14 @@ from backend.rag.vectorstore.factory import get_vector_store_provider
 
 logger = logging.getLogger(__name__)
 
-def process_and_index_document(db: Session, document_id: int, user_id: int):
+from backend.database.session import SessionLocal
+
+def process_and_index_document(document_id: int, user_id: int):
+    db = SessionLocal()
     doc = db.query(Document).filter(Document.id == document_id).first()
     if not doc:
         logger.error(f"Document {document_id} not found in database.")
+        db.close()
         return
 
     try:
@@ -74,8 +78,17 @@ def process_and_index_document(db: Session, document_id: int, user_id: int):
 
     except Exception as e:
         logger.error(f"Failed to process and index document {doc.filename}: {e}", exc_info=True)
-        doc.status = "failed"
-        db.commit()
+        try:
+            db.rollback()
+            doc = db.query(Document).filter(Document.id == document_id).first()
+            if doc:
+                doc.status = "failed"
+                db.commit()
+        except Exception as db_err:
+            logger.error(f"Failed to rollback/set status to failed: {db_err}")
+    finally:
+        db.close()
+
 
 
 def delete_document_from_system(db: Session, document_id: int, user_id: int) -> bool:
