@@ -7,6 +7,7 @@ import re
 import requests
 import time
 import logging
+# pyrefly: ignore [missing-import]
 from bs4 import BeautifulSoup
 from youtube_transcript_api import YouTubeTranscriptApi
 

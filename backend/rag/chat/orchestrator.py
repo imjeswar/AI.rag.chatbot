@@ -65,7 +65,7 @@ class RAGChatOrchestrator:
             return "small_talk"
 
         interview_keywords = ["interview", "hire", "candidate", "why should we", "introduce yourself", "tell me about yourself", "your experience", "challenges", "what did you learn", "your contribution", "tell me about the project", "explain this project", "explain me the project"]
-        summary_keywords = ["summarize", "summary", "takeaway", "key points", "overview", "brief description"]
+        summary_keywords = ["summarize", "summary", "takeaway", "key points", "overview", "brief description", "analyze", "analysis", "review", "explain"]
         technical_keywords = ["code", "architecture", "database", "implementation", "tech stack", "framework", "schema", "how is it built", "ssd mobilenet", "embeddings", "vector store", "rag", "resnet", "tesseract"]
         
         # Determine if it requires knowledge base
@@ -290,7 +290,7 @@ class RAGChatOrchestrator:
         max_score = max([c.get("score", 0.0) for c in retrieved]) if retrieved else 0.0
         logger.info(f"[RAG Gate] Maximum retrieved similarity score: {max_score:.4f} (Threshold: {settings.SIMILARITY_THRESHOLD})")
         
-        if max_score < settings.SIMILARITY_THRESHOLD:
+        if max_score < settings.SIMILARITY_THRESHOLD and intent != "summary":
             logger.info("[RAG Gate] Context similarity below threshold. Bypassing RAG to prevent hallucinations.")
             fallback_msg = "I couldn't find relevant information in the uploaded documents, but based on my general knowledge:\n\n"
             
