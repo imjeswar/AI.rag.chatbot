@@ -137,64 +137,86 @@ function NavigatorAvatar({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
 function renderMessageText(text: string, isUser: boolean) {
   if (!text) return null;
 
-  const lines = text.split("\n");
+  // Code block split handling
+  const codeBlockParts = text.split(/(```[\s\S]*?```)/g);
 
-  const renderInlineText = (txt: string) => {
-    const parts = txt.split(/(\*\*.*?\*\*|`.*?`)/g);
-    return parts.map((part, partIdx) => {
-      if (part.startsWith("**") && part.endsWith("**")) {
-        return <strong key={partIdx} className="font-extrabold">{part.slice(2, -2)}</strong>;
-      }
-      if (part.startsWith("`") && part.endsWith("`")) {
+  return codeBlockParts.map((blockPart, blockIdx) => {
+    if (blockPart.startsWith("```") && blockPart.endsWith("```") && blockPart.length >= 6) {
+      const firstLineEnd = blockPart.indexOf("\n");
+      const lang = firstLineEnd !== -1 ? blockPart.slice(3, firstLineEnd).trim() : "";
+
+      const codeContent = firstLineEnd !== -1 ? blockPart.slice(firstLineEnd + 1, -3) : blockPart.slice(3, -3);
+      return (
+        <pre 
+          key={blockIdx}
+          className="my-2.5 p-3 rounded-xl font-mono text-[11px] leading-relaxed bg-zinc-900 text-zinc-100 overflow-x-auto border border-zinc-800 text-left select-text"
+        >
+          {lang && <div className="text-[9px] uppercase tracking-wider text-zinc-500 font-bold mb-1 select-none">{lang}</div>}
+          <code>{codeContent}</code>
+        </pre>
+      );
+    }
+
+    const lines = blockPart.split("\n");
+
+    const renderInlineText = (txt: string) => {
+      const parts = txt.split(/(\*\*.*?\*\*|`.*?`)/g);
+      return parts.map((part, partIdx) => {
+        if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
+          return <strong key={partIdx} className="font-extrabold">{part.slice(2, -2)}</strong>;
+        }
+        if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+          return (
+            <code 
+              key={partIdx} 
+              className={`px-1.5 py-0.5 font-mono text-[11px] rounded ${
+                isUser 
+                  ? "bg-zinc-800 text-zinc-200 border border-zinc-700" 
+                  : "bg-zinc-100 text-zinc-800 border border-zinc-200/50"
+              }`}
+            >
+              {part.slice(1, -1)}
+            </code>
+          );
+        }
+        return part;
+      });
+    };
+
+    return lines.map((line, lineIdx) => {
+      const isBullet = line.trim().startsWith("- ") || line.trim().startsWith("* ");
+      const numberedMatch = line.match(/^(\s*\d+\.\s+)(.*)/);
+
+      if (isBullet) {
+        const content = line.trim().substring(2);
         return (
-          <code 
-            key={partIdx} 
-            className={`px-1.5 py-0.5 font-mono text-[11px] rounded ${
-              isUser 
-                ? "bg-zinc-800 text-zinc-200 border border-zinc-700" 
-                : "bg-zinc-100 text-zinc-800 border border-zinc-200/50"
-            }`}
-          >
-            {part.slice(1, -1)}
-          </code>
+          <div key={`${blockIdx}-${lineIdx}`} className="flex items-start gap-2 my-1 pl-2 text-left">
+            <span className="text-zinc-500 shrink-0 select-none">•</span>
+            <span className="text-[13px] leading-relaxed text-inherit">{renderInlineText(content)}</span>
+          </div>
         );
       }
-      return part;
+
+      if (numberedMatch) {
+        const numPrefix = numberedMatch[1];
+        const content = numberedMatch[2];
+        return (
+          <div key={`${blockIdx}-${lineIdx}`} className="flex items-start gap-1.5 my-1 pl-2 text-left">
+            <span className="font-semibold text-zinc-500 shrink-0 select-none">{numPrefix}</span>
+            <span className="text-[13px] leading-relaxed text-inherit">{renderInlineText(content)}</span>
+          </div>
+        );
+      }
+
+      return (
+        <p key={`${blockIdx}-${lineIdx}`} className="min-h-[1em] text-[13px] leading-relaxed text-inherit text-left">
+          {renderInlineText(line)}
+        </p>
+      );
     });
-  };
-
-  return lines.map((line, lineIdx) => {
-    const isBullet = line.trim().startsWith("- ") || line.trim().startsWith("* ");
-    const numberedMatch = line.match(/^(\s*\d+\.\s+)(.*)/);
-
-    if (isBullet) {
-      const content = line.trim().substring(2);
-      return (
-        <div key={lineIdx} className="flex items-start gap-2 my-1 pl-2 text-left">
-          <span className="text-zinc-500 shrink-0 select-none">•</span>
-          <span className="text-[13px] leading-relaxed text-inherit">{renderInlineText(content)}</span>
-        </div>
-      );
-    }
-
-    if (numberedMatch) {
-      const numPrefix = numberedMatch[1];
-      const content = numberedMatch[2];
-      return (
-        <div key={lineIdx} className="flex items-start gap-1.5 my-1 pl-2 text-left">
-          <span className="font-semibold text-zinc-500 shrink-0 select-none">{numPrefix}</span>
-          <span className="text-[13px] leading-relaxed text-inherit">{renderInlineText(content)}</span>
-        </div>
-      );
-    }
-
-    return (
-      <p key={lineIdx} className="min-h-[1em] text-[13px] leading-relaxed text-inherit text-left">
-        {renderInlineText(line)}
-      </p>
-    );
   });
 }
+
 
 /* ==========================================
    1. MEMOIZED WORKSPACE SELECTOR COMPONENT
@@ -663,8 +685,9 @@ const MessageBubble = React.memo(({
   const citationsList: Citation[] = (!isUser && Array.isArray(parsedSources)) ? parsedSources : [];
 
   return (
-    <div className={`flex items-start gap-3.5 animate-fadeIn ${isUser ? "flex-row-reverse" : "flex-row"}`}>
+    <div className={`flex items-start gap-3.5 ${isUser ? "flex-row-reverse" : "flex-row"}`}>
       {/* Message Avatar */}
+
       {!isUser ? (
         <NavigatorAvatar size="sm" />
       ) : (
