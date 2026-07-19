@@ -29,8 +29,10 @@ from backend.rag.prompts.templates import (
     DETAILED_SYSTEM_PROMPT,
     CODE_SYSTEM_PROMPT,
     COMPARISON_SYSTEM_PROMPT,
-    REPORT_SYSTEM_PROMPT
+    REPORT_SYSTEM_PROMPT,
+    PDF_SYSTEM_PROMPT
 )
+
 
 logger = logging.getLogger(__name__)
 
@@ -98,8 +100,9 @@ class RAGChatOrchestrator:
             return IntentType.SMALL_TALK
 
 
+        pdf_keywords = ["pdf", "generate as a pdf", "generate as pdf", "generate pdf", "export as pdf", "export pdf", "download pdf", "make pdf", "create pdf", "save as pdf"]
         brief_keywords = ["brief", "short", "50 words", "100 words", "one paragraph", "quick summary"]
-        report_keywords = ["report", "executive report", "project report", "generate pdf", "formal document"]
+        report_keywords = ["report", "executive report", "project report", "formal document"]
         comparison_keywords = ["compare", "comparison", "versus", "vs", "difference between", "pros and cons"]
         code_keywords = ["code", "function", "algorithm", "script", "python", "typescript", "implementation", "class", "method"]
         detailed_keywords = ["detailed", "complete guide", "teach me", "research", "deep explanation", "comprehensive"]
@@ -107,6 +110,8 @@ class RAGChatOrchestrator:
         summary_keywords = ["summarize", "summary", "takeaway", "key points", "overview"]
         technical_keywords = ["architecture", "database", "tech stack", "framework", "schema", "vector store", "rag"]
 
+        if any(kw in q_clean for kw in pdf_keywords):
+            return IntentType.PDF
         if any(kw in q_clean for kw in brief_keywords):
             return IntentType.SUMMARY
         if any(kw in q_clean for kw in report_keywords):
@@ -123,6 +128,7 @@ class RAGChatOrchestrator:
             return IntentType.SUMMARY
         if any(kw in q_clean for kw in technical_keywords):
             return IntentType.CODE
+
 
         return IntentType.GENERAL
 
@@ -257,7 +263,9 @@ class RAGChatOrchestrator:
                 unique_sources.append(s)
 
         # 7. Select System Prompt based on IntentType
-        if intent == IntentType.INTERVIEW:
+        if intent == IntentType.PDF:
+            system_prompt = PDF_SYSTEM_PROMPT
+        elif intent == IntentType.INTERVIEW:
             system_prompt = INTERVIEW_SYSTEM_PROMPT
         elif intent == IntentType.CODE:
             system_prompt = CODE_SYSTEM_PROMPT
@@ -269,6 +277,7 @@ class RAGChatOrchestrator:
             system_prompt = SUMMARY_SYSTEM_PROMPT
         else:
             system_prompt = FACTUAL_SYSTEM_PROMPT
+
 
         system_prompt += "\n" + CITATION_PROMPT
         retrieval_prompt = RETRIEVAL_PROMPT_TEMPLATE.format(question=question, context=context_str)

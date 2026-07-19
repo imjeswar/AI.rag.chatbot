@@ -639,6 +639,7 @@ interface MessageBubbleProps {
   handlePlayTTS: (text: string, messageId: number) => void;
   handleRating: (messageId: number, rating: number) => void;
   setSelectedCitation: (citation: Citation) => void;
+  handleExportDocument: (format: "pdf" | "docx" | "html" | "markdown", source: "response" | "conversation", id?: number) => void;
 }
 
 const MessageBubble = React.memo(({
@@ -646,7 +647,8 @@ const MessageBubble = React.memo(({
   playingMsgId,
   handlePlayTTS,
   handleRating,
-  setSelectedCitation
+  setSelectedCitation,
+  handleExportDocument
 }: MessageBubbleProps) => {
   let parsedSources: any[] = [];
   if (msg.sources) {
@@ -751,6 +753,18 @@ const MessageBubble = React.memo(({
             >
               {playingMsgId === msg.id ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
             </button>
+
+            {/* Export PDF Action Pill */}
+            <button
+              type="button"
+              onClick={() => handleExportDocument("pdf", "response", msg.id)}
+              className="flex items-center gap-1 bg-white hover:bg-red-50 border border-zinc-200 hover:border-red-200 px-2 py-0.5 rounded-lg text-[9px] text-zinc-700 hover:text-red-700 font-bold shadow-sm cursor-pointer transition-colors"
+              title="Download as Formatted PDF"
+            >
+              <FileText className="w-3 h-3 text-red-500 shrink-0" />
+              <span>Export PDF</span>
+            </button>
+
 
             {/* Ratings feedback stars */}
             <div className="flex items-center gap-0.5 ml-auto bg-white border border-zinc-200 px-1 py-0.5 rounded-lg shadow-sm">
@@ -1861,7 +1875,9 @@ export default function NavigatorOpenPlatform() {
                   handlePlayTTS={handlePlayTTS}
                   handleRating={handleRating}
                   setSelectedCitation={setSelectedCitation}
+                  handleExportDocument={handleExportDocument}
                 />
+
               ))}
             </div>
           )}
