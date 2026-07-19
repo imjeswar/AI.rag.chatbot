@@ -1763,7 +1763,42 @@ export default function NavigatorOpenPlatform() {
     }
   };
 
+  // Export Document Handler (PDF, DOCX, HTML, Markdown)
+  const handleExportDocument = async (format: "pdf" | "docx" | "html" | "markdown", source: "response" | "conversation", id?: number) => {
+    try {
+      const payload = {
+        source: source,
+        response_id: source === "response" ? id : undefined,
+        conversation_id: source === "conversation" ? (id || activeConvId) : undefined,
+        format: format,
+        title: `AI_Document_${Date.now()}`
+      };
+
+      const res = await fetch(`${API_BASE}/exports`, {
+        method: "POST",
+        headers: getHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(payload)
+      });
+
+      if (!res.ok) throw new Error("Export failed");
+
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const ext = format === "markdown" ? "md" : format;
+      a.download = `AI_Document_${Date.now()}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (err: any) {
+      alert(`Export failed: ${err.message}`);
+    }
+  };
+
   // Speech to text dictation
+
   const triggerVoiceTranscribe = async () => {
     setVoiceTranscribing(true);
     setTimeout(async () => {

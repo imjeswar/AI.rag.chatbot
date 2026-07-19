@@ -33,14 +33,22 @@ def export_document(
         doc_to_export = request.structured_doc
 
     # 2. Source = "response" (Message ID)
-    elif request.source == "response" and request.response_id:
-        msg = db.query(Message).filter(Message.id == request.response_id).first()
+    elif request.source == "response":
+        msg = None
+        if request.response_id:
+            msg = db.query(Message).filter(Message.id == request.response_id).first()
+        if not msg and request.conversation_id:
+            msg = db.query(Message).filter(Message.conversation_id == request.conversation_id, Message.sender == "assistant").order_by(Message.created_at.desc()).first()
         if not msg:
-            raise HTTPException(status_code=404, detail=f"Response message {request.response_id} not found.")
+            msg = db.query(Message).join(Conversation).filter(Conversation.user_id == current_user.id, Message.sender == "assistant").order_by(Message.created_at.desc()).first()
+            
+        if not msg:
+            raise HTTPException(status_code=404, detail="Response message not found.")
         doc_to_export = ResponseFormatter.parse_to_structured_document(
             title=request.title or "AI Response Report",
             content=str(msg.text)
         )
+
 
     # 3. Source = "conversation" (Conversation ID)
     elif request.source == "conversation" and request.conversation_id:
