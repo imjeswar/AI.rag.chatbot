@@ -29,10 +29,14 @@ class OpenAILLMProvider(LLMProvider):
             messages.append({"role": "system", "content": system_prompt})
         if history:
             for message in history:
-                messages.append({
-                    "role": message.get("role", "user"),
-                    "content": message.get("content", "")
-                })
+                role = message.get("role") or message.get("sender") or "user"
+                if role in ["assistant", "bot"]:
+                    role = "assistant"
+                else:
+                    role = "user"
+                content = message.get("content") or message.get("text") or ""
+                if content:
+                    messages.append({"role": role, "content": content})
         messages.append({"role": "user", "content": prompt})
         return messages
 
@@ -89,10 +93,14 @@ class GeminiLLMProvider(LLMProvider):
             messages.append({"role": "system", "content": system_prompt})
         if history:
             for message in history:
-                messages.append({
-                    "role": message.get("role", "user"),
-                    "content": message.get("content", "")
-                })
+                role = message.get("role") or message.get("sender") or "user"
+                if role in ["assistant", "bot"]:
+                    role = "assistant"
+                else:
+                    role = "user"
+                content = message.get("content") or message.get("text") or ""
+                if content:
+                    messages.append({"role": role, "content": content})
         messages.append({"role": "user", "content": prompt})
         return messages
 
@@ -342,10 +350,14 @@ class OpenRouterLLMProvider(LLMProvider):
             messages.append({"role": "system", "content": system_prompt})
         if history:
             for message in history:
-                messages.append({
-                    "role": message.get("role", "user"),
-                    "content": message.get("content", "")
-                })
+                role = message.get("role") or message.get("sender") or "user"
+                if role in ["assistant", "bot"]:
+                    role = "assistant"
+                else:
+                    role = "user"
+                content = message.get("content") or message.get("text") or ""
+                if content:
+                    messages.append({"role": role, "content": content})
         messages.append({"role": "user", "content": prompt})
         return messages
 

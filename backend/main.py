@@ -10,10 +10,13 @@ logger = logging.getLogger("uvicorn")
 
 from backend.core.config import settings
 from backend.database.session import engine, Base
-from backend.routes import auth, documents, chat, search, voice, admin, portfolio, health
+from backend.database.migrations.runner import run_migrations
+from backend.routes import auth, documents, chat, search, voice, admin, portfolio, health, workspaces, exports
 
 # Initialize SQL Database tables
 Base.metadata.create_all(bind=engine)
+run_migrations()
+
 
 # Dynamically run migration to add confidence_reason to messages table if needed
 from sqlalchemy import text
@@ -256,13 +259,16 @@ app.add_middleware(
 
 # Register route segments
 app.include_router(auth.router, prefix=settings.API_V1_STR)
+app.include_router(workspaces.router, prefix=settings.API_V1_STR)
 app.include_router(documents.router, prefix=settings.API_V1_STR)
 app.include_router(chat.router, prefix=settings.API_V1_STR)
 app.include_router(search.router, prefix=settings.API_V1_STR)
 app.include_router(voice.router, prefix=settings.API_V1_STR)
 app.include_router(admin.router, prefix=settings.API_V1_STR)
+app.include_router(exports.router, prefix=settings.API_V1_STR)
 app.include_router(portfolio.router, prefix=settings.API_V1_STR)
 app.include_router(health.router, prefix=settings.API_V1_STR)
+
 
 # Health router is registered above
 

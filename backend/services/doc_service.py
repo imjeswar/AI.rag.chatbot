@@ -1,5 +1,6 @@
 import os
 import logging
+from typing import Optional
 from sqlalchemy.orm import Session
 from backend.database.models import Document, Chunk
 from backend.storage.factory import get_storage_provider
@@ -24,7 +25,7 @@ def process_and_index_document(document_id: int, user_id: int):
         # 1. Parse pages
         doc.status = "extracting"
         db.commit()
-        logger.info(f"Started indexing document {doc.filename} (ID: {doc.id})")
+        logger.info(f"Started indexing document {doc.filename} (ID: {doc.id}, Workspace: {doc.workspace_id})")
         pages = parse_document(doc.storage_path, doc.type)
         if not pages:
             raise ValueError("No text content extracted from document.")
@@ -46,6 +47,7 @@ def process_and_index_document(document_id: int, user_id: int):
         db.commit()
         vector_store = get_vector_store_provider()
         vector_chunks = []
+        ws_id = str(doc.workspace_id or "default-workspace")
 
         for idx, (chunk_data, embedding) in enumerate(zip(chunks_data, embeddings)):
             db_chunk = Chunk(
@@ -65,6 +67,7 @@ def process_and_index_document(document_id: int, user_id: int):
                 "text": chunk_data["text"],
                 "embedding": embedding,
                 "user_id": int(user_id),
+                "workspace_id": ws_id,
                 "filename": doc.filename
             })
 
@@ -74,7 +77,7 @@ def process_and_index_document(document_id: int, user_id: int):
         # Update status to completed
         doc.status = "completed"
         db.commit()
-        logger.info(f"Successfully indexed document {doc.filename}")
+        logger.info(f"Successfully indexed document {doc.filename} in workspace '{ws_id}'")
 
     except Exception as e:
         logger.error(f"Failed to process and index document {doc.filename}: {e}", exc_info=True)
@@ -90,9 +93,11 @@ def process_and_index_document(document_id: int, user_id: int):
         db.close()
 
 
-
-def delete_document_from_system(db: Session, document_id: int, user_id: int) -> bool:
-    doc = db.query(Document).filter(Document.id == document_id, Document.user_id == user_id).first()
+def delete_document_from_system(db: Session, document_id: int, user_id: int, workspace_id: Optional[str] = None) -> bool:
+    query = db.query(Document).filter(Document.id == document_id, Document.user_id == user_id)
+    if workspace_id:
+        query = query.filter(Document.workspace_id == workspace_id)
+    doc = query.first()
     if not doc:
         return False
 

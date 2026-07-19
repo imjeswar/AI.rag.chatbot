@@ -98,11 +98,17 @@ class HybridRetriever:
         # 1. Vector Search
         try:
             query_vector = self.embedding_provider.embed_query(query)
-            vector_results = self.vector_store.similarity_search(
+            raw_vector_results = self.vector_store.similarity_search(
                 query_vector=query_vector,
                 top_k=rerank_top_k,
                 filter_dict=filter_dict
             )
+            allowed_doc_ids = set(chunk.document_id for chunk in db_chunks)
+            vector_results = []
+            for v_chunk in raw_vector_results:
+                v_doc_id = v_chunk.get("metadata", {}).get("document_id")
+                if v_doc_id is None or int(v_doc_id) in allowed_doc_ids:
+                    vector_results.append(v_chunk)
         except Exception as e:
             logger.error(f"Vector search failed: {e}")
             vector_results = []

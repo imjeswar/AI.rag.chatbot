@@ -11,6 +11,21 @@ conversation_documents = Table(
     Column("document_id", Integer, ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True)
 )
 
+class Workspace(Base):
+    __tablename__ = "workspaces"
+
+    id = Column(String, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    default_llm = Column(String, nullable=True)
+    default_embedding = Column(String, nullable=True)
+    theme = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    documents = relationship("Document", back_populates="workspace", cascade="all, delete-orphan")
+    conversations = relationship("Conversation", back_populates="workspace", cascade="all, delete-orphan")
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -43,6 +58,7 @@ class Document(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    workspace_id = Column(String, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True, default="default-workspace")
     knowledge_base_id = Column(Integer, ForeignKey("knowledge_bases.id", ondelete="SET NULL"), nullable=True)
     filename = Column(String, nullable=False)
     type = Column(String, nullable=False)
@@ -53,6 +69,7 @@ class Document(Base):
     storage_path = Column(String, nullable=False)
 
     user = relationship("User", back_populates="documents")
+    workspace = relationship("Workspace", back_populates="documents")
     knowledge_base = relationship("KnowledgeBase", back_populates="documents")
     chunks = relationship("Chunk", back_populates="document", cascade="all, delete-orphan")
     doc_metadata = relationship("DocumentMetadata", back_populates="document", uselist=False, cascade="all, delete-orphan")
@@ -91,12 +108,14 @@ class Conversation(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    workspace_id = Column(String, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True, default="default-workspace")
     knowledge_base_id = Column(Integer, ForeignKey("knowledge_bases.id", ondelete="SET NULL"), nullable=True)
     title = Column(String, default="New Conversation")
     search_scope = Column(String, default="all")  # all, selected, none
     created_at = Column(DateTime, default=datetime.utcnow)
 
     user = relationship("User", back_populates="conversations")
+    workspace = relationship("Workspace", back_populates="conversations")
     knowledge_base = relationship("KnowledgeBase", back_populates="conversations")
     messages = relationship("Message", back_populates="conversation", cascade="all, delete-orphan")
     documents = relationship("Document", secondary=conversation_documents)

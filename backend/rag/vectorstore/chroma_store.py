@@ -28,7 +28,8 @@ class ChromaVectorStoreProvider(VectorStoreProvider):
                 "document_id": int(chunk.get("document_id", 0)) if chunk.get("document_id") is not None else 0,
                 "page_number": int(chunk.get("page_number", 1)),
                 "chunk_index": int(chunk.get("chunk_index", 0)),
-                "user_id": int(chunk.get("user_id", 0)) if chunk.get("user_id") is not None else 0
+                "user_id": int(chunk.get("user_id", 0)) if chunk.get("user_id") is not None else 0,
+                "workspace_id": str(chunk.get("workspace_id", "default-workspace"))
             })
             documents.append(chunk.get("text", ""))
 
@@ -43,7 +44,7 @@ class ChromaVectorStoreProvider(VectorStoreProvider):
     def similarity_search(
         self, query_vector: List[float], top_k: int = 5, filter_dict: Dict[str, Any] = None
     ) -> List[Dict[str, Any]]:
-        # Format the filter for ChromaDB: support both string and integer IDs to prevent type mismatches
+        # Format the filter for ChromaDB: support string and integer IDs to prevent type mismatches
         where_clause = None
         if filter_dict:
             conditions = []
@@ -62,7 +63,7 @@ class ChromaVectorStoreProvider(VectorStoreProvider):
                         except (ValueError, TypeError):
                             conditions.append({k: v})
                     else:
-                        conditions.append({k: v})
+                        conditions.append({k: str(v)})
             
             if len(conditions) == 1:
                 where_clause = conditions[0]
@@ -88,7 +89,7 @@ class ChromaVectorStoreProvider(VectorStoreProvider):
                     "id": ids[i],
                     "text": docs[i],
                     "metadata": metas[i],
-                    # Invert L2 distance or compute a mock confidence score
+                    # Invert L2 distance or compute a confidence score
                     "score": max(0.0, 1.0 - distances[i])
                 })
         return matched_chunks
@@ -103,12 +104,21 @@ class ChromaVectorStoreProvider(VectorStoreProvider):
                 ]
             }
         except (ValueError, TypeError):
-            where_clause = {"document_id": document_id}
+            where_clause = {"document_id": str(document_id)}
 
         self.collection.delete(
             where=where_clause
         )
         return True
+
+    def delete_workspace_chunks(self, workspace_id: str) -> bool:
+        try:
+            self.collection.delete(
+                where={"workspace_id": str(workspace_id)}
+            )
+            return True
+        except Exception as e:
+            return False
 
 
 class MockVectorStoreProvider(VectorStoreProvider):
@@ -122,20 +132,18 @@ class MockVectorStoreProvider(VectorStoreProvider):
     def similarity_search(
         self, query_vector: List[float], top_k: int = 5, filter_dict: Dict[str, Any] = None
     ) -> List[Dict[str, Any]]:
-        # Return first top_k matching document_id or user_id
         results = []
         count = 0
         for chunk in self.chunks_db:
             if count >= top_k:
                 break
             
-            # Simple filtering
             match = True
             if filter_dict:
                 for k, v in filter_dict.items():
                     if k in chunk and str(chunk[k]) != str(v):
                         match = False
-                    elif f"metadata" in chunk and k in chunk["metadata"] and str(chunk["metadata"][k]) != str(v):
+                    elif "metadata" in chunk and k in chunk["metadata"] and str(chunk["metadata"][k]) != str(v):
                         match = False
             
             if match:
@@ -146,7 +154,8 @@ class MockVectorStoreProvider(VectorStoreProvider):
                         "document_id": chunk.get("document_id"),
                         "page_number": chunk.get("page_number", 1),
                         "chunk_index": chunk.get("chunk_index", 0),
-                        "user_id": chunk.get("user_id", "")
+                        "user_id": chunk.get("user_id", ""),
+                        "workspace_id": chunk.get("workspace_id", "default-workspace")
                     },
                     "score": 0.95 - (count * 0.05)
                 })
@@ -155,4 +164,8 @@ class MockVectorStoreProvider(VectorStoreProvider):
 
     def delete_document_chunks(self, document_id: str) -> bool:
         self.chunks_db = [c for c in self.chunks_db if str(c.get("document_id")) != str(document_id)]
+        return True
+
+    def delete_workspace_chunks(self, workspace_id: str) -> bool:
+        self.chunks_db = [c for c in self.chunks_db if str(c.get("workspace_id", "default-workspace")) != str(workspace_id)]
         return True

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Header
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from typing import List, Optional
@@ -6,11 +6,14 @@ from pydantic import BaseModel
 import json
 from datetime import datetime
 
-from backend.database.session import get_db
-from backend.database.models import User, Conversation, Message, Feedback, KnowledgeBase, Document
-from backend.models.schemas import ChatRequest, ChatResponse, FeedbackRequest, ConversationResponse, MessageResponse
+from backend.database.session import get_db, SessionLocal
+from backend.database.models import User, Conversation, Message, Feedback, KnowledgeBase, Document, Workspace
+from backend.models.schemas import (
+    ChatRequest, ChatResponse, FeedbackRequest, ConversationResponse, MessageResponse, RequestContext
+)
 from backend.api.deps import get_current_user
 from backend.rag.chat.orchestrator import RAGChatOrchestrator
+from backend.services.attachment_service import AttachmentService
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
 orchestrator = RAGChatOrchestrator()
@@ -19,22 +22,43 @@ class UpdateConversationRequest(BaseModel):
     search_scope: Optional[str] = None
     selected_document_ids: Optional[List[int]] = None
 
+def _ensure_workspace(db: Session, workspace_id: str):
+    ws = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if not ws:
+        ws = Workspace(
+            id=workspace_id,
+            name=f"Workspace ({workspace_id})",
+            default_llm="gpt-4o-mini",
+            default_embedding="text-embedding-3-small",
+            theme="dark"
+        )
+        db.add(ws)
+        db.commit()
+        db.refresh(ws)
+    return ws
+
+
+@router.post("", response_model=ChatResponse)
 @router.post("/", response_model=ChatResponse)
 def chat_sync(
     request: ChatRequest,
+    x_workspace_id: Optional[str] = Header(default="default-workspace", alias="X-Workspace-Id"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    ws_id = request.workspace_id or x_workspace_id or "default-workspace"
+    _ensure_workspace(db, ws_id)
+
     # 1. Resolve or create conversation
     if request.conversation_id:
         conversation = db.query(Conversation).filter(
             Conversation.id == request.conversation_id,
-            Conversation.user_id == current_user.id
+            Conversation.user_id == current_user.id,
+            Conversation.workspace_id == ws_id
         ).first()
         if not conversation:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found in active workspace")
     else:
-        # Resolve user's default knowledge base
         kb = db.query(KnowledgeBase).filter(KnowledgeBase.user_id == current_user.id).first()
         if not kb:
             kb = KnowledgeBase(user_id=current_user.id, name="Default Knowledge Base")
@@ -43,39 +67,62 @@ def chat_sync(
             db.refresh(kb)
             
         title = request.question[:40] + ("..." if len(request.question) > 40 else "")
-        conversation = Conversation(user_id=current_user.id, title=title, knowledge_base_id=kb.id)
+        conversation = Conversation(
+            user_id=current_user.id,
+            workspace_id=ws_id,
+            title=title,
+            knowledge_base_id=kb.id
+        )
         db.add(conversation)
         db.commit()
         db.refresh(conversation)
 
-    # Update search settings if sent in request
     if request.search_scope:
         conversation.search_scope = request.search_scope
+
+    filtered_doc_ids = None
     if request.selected_document_ids is not None:
-        docs = db.query(Document).filter(Document.id.in_(request.selected_document_ids)).all()
+        docs = db.query(Document).filter(
+            Document.id.in_(request.selected_document_ids),
+            Document.user_id == current_user.id,
+            Document.workspace_id == ws_id
+        ).all()
         conversation.documents = docs
+        filtered_doc_ids = [d.id for d in docs]
     db.commit()
 
-    # 2. Save user message to SQL DB
+    # 2. Serialize user attachments using AttachmentService
+    sources_payload = None
+    if isinstance(request.attachments, list):
+        sources_payload = AttachmentService.serialize_attachments(request.attachments)
+    elif isinstance(request.attachments, str):
+        sources_payload = request.attachments
+
+    # Save user message
     user_msg = Message(
         conversation_id=conversation.id,
         sender="user",
         text=request.question,
-        sources=request.attachments
+        sources=sources_payload
     )
     db.add(user_msg)
     db.commit()
 
-    # 3. Call Orchestrator
+    # 3. Create RequestContext and call Orchestrator
+    context = RequestContext(
+        workspace_id=ws_id,
+        user_id=current_user.id,
+        conversation_id=conversation.id,
+        search_scope=conversation.search_scope,
+        selected_documents=filtered_doc_ids
+    )
+
     try:
         res = orchestrator.answer_question(
             db=db,
-            user_id=current_user.id,
-            conversation_id=conversation.id,
+            context=context,
             question=request.question,
-            stream=False,
-            search_scope=conversation.search_scope,
-            selected_document_ids=request.selected_document_ids
+            stream=False
         )
     except Exception as e:
         raise HTTPException(
@@ -107,19 +154,23 @@ def chat_sync(
 @router.post("/stream")
 def chat_stream(
     request: ChatRequest,
+    x_workspace_id: Optional[str] = Header(default="default-workspace", alias="X-Workspace-Id"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    ws_id = request.workspace_id or x_workspace_id or "default-workspace"
+    _ensure_workspace(db, ws_id)
+
     # 1. Resolve or create conversation
     if request.conversation_id:
         conversation = db.query(Conversation).filter(
             Conversation.id == request.conversation_id,
-            Conversation.user_id == current_user.id
+            Conversation.user_id == current_user.id,
+            Conversation.workspace_id == ws_id
         ).first()
         if not conversation:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found in active workspace")
     else:
-        # Resolve user's default knowledge base
         kb = db.query(KnowledgeBase).filter(KnowledgeBase.user_id == current_user.id).first()
         if not kb:
             kb = KnowledgeBase(user_id=current_user.id, name="Default Knowledge Base")
@@ -128,38 +179,60 @@ def chat_stream(
             db.refresh(kb)
             
         title = request.question[:40] + ("..." if len(request.question) > 40 else "")
-        conversation = Conversation(user_id=current_user.id, title=title, knowledge_base_id=kb.id)
+        conversation = Conversation(
+            user_id=current_user.id,
+            workspace_id=ws_id,
+            title=title,
+            knowledge_base_id=kb.id
+        )
         db.add(conversation)
         db.commit()
         db.refresh(conversation)
 
-    # Update search settings if sent in request
     if request.search_scope:
         conversation.search_scope = request.search_scope
+
+    filtered_doc_ids = None
     if request.selected_document_ids is not None:
-        docs = db.query(Document).filter(Document.id.in_(request.selected_document_ids)).all()
+        docs = db.query(Document).filter(
+            Document.id.in_(request.selected_document_ids),
+            Document.user_id == current_user.id,
+            Document.workspace_id == ws_id
+        ).all()
         conversation.documents = docs
+        filtered_doc_ids = [d.id for d in docs]
     db.commit()
 
-    # 2. Save user message
+    # 2. Serialize user attachments
+    sources_payload = None
+    if isinstance(request.attachments, list):
+        sources_payload = AttachmentService.serialize_attachments(request.attachments)
+    elif isinstance(request.attachments, str):
+        sources_payload = request.attachments
+
     user_msg = Message(
         conversation_id=conversation.id,
         sender="user",
         text=request.question,
-        sources=request.attachments
+        sources=sources_payload
     )
     db.add(user_msg)
     db.commit()
 
-    # 3. Get Orchestrator outputs (stream + metadata)
-    res = orchestrator.answer_question(
-        db=db,
+    # 3. Create RequestContext and call Orchestrator
+    context = RequestContext(
+        workspace_id=ws_id,
         user_id=current_user.id,
         conversation_id=conversation.id,
-        question=request.question,
-        stream=True,
         search_scope=conversation.search_scope,
-        selected_document_ids=request.selected_document_ids
+        selected_documents=filtered_doc_ids
+    )
+
+    res = orchestrator.answer_question(
+        db=db,
+        context=context,
+        question=request.question,
+        stream=True
     )
 
     sources = res["sources"]
@@ -168,7 +241,6 @@ def chat_stream(
     stream_generator = res["stream"]
 
     def event_generator():
-        # First send metadata (sources, conversation_id, confidence, confidence_reason)
         metadata = {
             "conversation_id": conversation.id,
             "sources": sources,
@@ -177,14 +249,12 @@ def chat_stream(
         }
         yield f"data: {json.dumps(metadata)}\n\n"
 
-        # Stream actual textual chunks
         full_text_list = []
         for text_chunk in stream_generator:
             full_text_list.append(text_chunk)
             yield f"data: {json.dumps({'text': text_chunk})}\n\n"
 
-        # Save assistant message at the end
-        db_read = SessionLocal()  # Use fresh thread-local session for background write
+        db_read = SessionLocal()
         try:
             assistant_msg = Message(
                 conversation_id=conversation.id,
@@ -196,13 +266,10 @@ def chat_stream(
             )
             db_read.add(assistant_msg)
             db_read.commit()
-        except Exception as e:
+        except Exception:
             db_read.rollback()
         finally:
             db_read.close()
-
-    # Create thread-local Session factory to support SSE writing
-    from backend.database.session import SessionLocal
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
@@ -211,22 +278,29 @@ def chat_stream(
 def update_conversation(
     conversation_id: int,
     request: UpdateConversationRequest,
+    x_workspace_id: Optional[str] = Header(default="default-workspace", alias="X-Workspace-Id"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    ws_id = x_workspace_id or "default-workspace"
     conv = db.query(Conversation).filter(
         Conversation.id == conversation_id,
-        Conversation.user_id == current_user.id
+        Conversation.user_id == current_user.id,
+        Conversation.workspace_id == ws_id
     ).first()
     
     if not conv:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise HTTPException(status_code=404, detail="Conversation not found in active workspace")
         
     if request.search_scope is not None:
         conv.search_scope = request.search_scope
         
     if request.selected_document_ids is not None:
-        docs = db.query(Document).filter(Document.id.in_(request.selected_document_ids)).all()
+        docs = db.query(Document).filter(
+            Document.id.in_(request.selected_document_ids),
+            Document.user_id == current_user.id,
+            Document.workspace_id == ws_id
+        ).all()
         conv.documents = docs
         
     db.commit()
@@ -235,12 +309,17 @@ def update_conversation(
 
 @router.get("/history", response_model=List[ConversationResponse])
 def get_history(
+    x_workspace_id: Optional[str] = Header(default="default-workspace", alias="X-Workspace-Id"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    ws_id = x_workspace_id or "default-workspace"
     history = (
         db.query(Conversation)
-        .filter(Conversation.user_id == current_user.id)
+        .filter(
+            Conversation.user_id == current_user.id,
+            Conversation.workspace_id == ws_id
+        )
         .order_by(Conversation.created_at.desc())
         .all()
     )
@@ -250,16 +329,19 @@ def get_history(
 @router.get("/history/{conversation_id}/messages", response_model=List[MessageResponse])
 def get_messages(
     conversation_id: int,
+    x_workspace_id: Optional[str] = Header(default="default-workspace", alias="X-Workspace-Id"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    ws_id = x_workspace_id or "default-workspace"
     conv = db.query(Conversation).filter(
         Conversation.id == conversation_id,
-        Conversation.user_id == current_user.id
+        Conversation.user_id == current_user.id,
+        Conversation.workspace_id == ws_id
     ).first()
     
     if not conv:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise HTTPException(status_code=404, detail="Conversation not found in active workspace")
         
     messages = (
         db.query(Message)
@@ -273,16 +355,19 @@ def get_messages(
 @router.delete("/history/{conversation_id}")
 def delete_history(
     conversation_id: int,
+    x_workspace_id: Optional[str] = Header(default="default-workspace", alias="X-Workspace-Id"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    ws_id = x_workspace_id or "default-workspace"
     conv = db.query(Conversation).filter(
         Conversation.id == conversation_id,
-        Conversation.user_id == current_user.id
+        Conversation.user_id == current_user.id,
+        Conversation.workspace_id == ws_id
     ).first()
     
     if not conv:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise HTTPException(status_code=404, detail="Conversation not found in active workspace")
         
     db.delete(conv)
     db.commit()
@@ -295,7 +380,6 @@ def submit_feedback(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    # Verify message belongs to current user's conversations
     message = db.query(Message).join(Conversation).filter(
         Message.id == feedback_in.message_id,
         Conversation.user_id == current_user.id
@@ -304,7 +388,6 @@ def submit_feedback(
     if not message:
         raise HTTPException(status_code=404, detail="Message not found")
 
-    # Save feedback
     db_feedback = Feedback(
         message_id=feedback_in.message_id,
         rating=feedback_in.rating,

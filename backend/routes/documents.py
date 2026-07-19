@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks, Header
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from pydantic import BaseModel
@@ -7,12 +7,11 @@ import re
 import requests
 import time
 import logging
-# pyrefly: ignore [missing-import]
 from bs4 import BeautifulSoup
 from youtube_transcript_api import YouTubeTranscriptApi
 
 from backend.database.session import get_db
-from backend.database.models import User, Document, DocumentMetadata, KnowledgeBase
+from backend.database.models import User, Document, DocumentMetadata, KnowledgeBase, Workspace
 from backend.models.schemas import DocumentResponse
 from backend.api.deps import get_current_user
 from backend.storage.factory import get_storage_provider
@@ -65,15 +64,34 @@ def get_webpage_text(url: str) -> str:
     except Exception as e:
         raise ValueError(f"Failed to fetch webpage text: {e}")
 
+def _ensure_workspace_exists(db: Session, workspace_id: str):
+    ws = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if not ws:
+        ws = Workspace(
+            id=workspace_id,
+            name=f"Workspace ({workspace_id})",
+            default_llm="gpt-4o-mini",
+            default_embedding="text-embedding-3-small",
+            theme="dark"
+        )
+        db.add(ws)
+        db.commit()
+        db.refresh(ws)
+    return ws
+
 
 @router.post("/upload", response_model=DocumentResponse)
 async def upload_document(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     relative_path: Optional[str] = None,
+    x_workspace_id: Optional[str] = Header(default="default-workspace", alias="X-Workspace-Id"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    ws_id = x_workspace_id or "default-workspace"
+    _ensure_workspace_exists(db, ws_id)
+
     filename = file.filename
     if not filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid filename")
@@ -90,7 +108,6 @@ async def upload_document(
 
     # Determine database filename and storage filename
     db_filename = relative_path if relative_path else filename
-    # Remove any directory traversal sequences for storage safety
     safe_storage_filename = db_filename.replace("..", "").replace("/", "_").replace("\\", "_")
 
     # 1. Read file bytes
@@ -105,7 +122,7 @@ async def upload_document(
     # 2. Save physical file via StorageProvider
     try:
         storage = get_storage_provider()
-        storage_path = storage.save_file(file_bytes, safe_storage_filename)
+        storage_path = storage.save_file(file_bytes, f"{current_user.id}/{safe_storage_filename}")
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -123,6 +140,7 @@ async def upload_document(
     # 3. Create Document DB record
     db_doc = Document(
         user_id=current_user.id,
+        workspace_id=ws_id,
         knowledge_base_id=kb.id,
         filename=db_filename,
         type=file_type,
@@ -149,9 +167,12 @@ async def upload_document(
 async def upload_url(
     request: URLUploadRequest,
     background_tasks: BackgroundTasks,
+    x_workspace_id: Optional[str] = Header(default="default-workspace", alias="X-Workspace-Id"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    ws_id = x_workspace_id or "default-workspace"
+    _ensure_workspace_exists(db, ws_id)
     url = str(request.url).strip()
     
     # Resolve or create default Knowledge Base
@@ -205,7 +226,7 @@ async def upload_url(
     try:
         storage = get_storage_provider()
         file_bytes = content_text.encode("utf-8")
-        storage_path = storage.save_file(file_bytes, storage_filename)
+        storage_path = storage.save_file(file_bytes, f"{current_user.id}/{storage_filename}")
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -215,9 +236,10 @@ async def upload_url(
     # Create Document record
     db_doc = Document(
         user_id=current_user.id,
+        workspace_id=ws_id,
         knowledge_base_id=kb.id,
         filename=db_filename,
-        type="txt",  # Text type so standard txt parser handles it
+        type="txt",
         source_type=source_type,
         size=len(file_bytes),
         status="queued",
@@ -249,25 +271,33 @@ async def upload_url(
     return db_doc
 
 
+@router.get("", response_model=List[DocumentResponse])
 @router.get("/", response_model=List[DocumentResponse])
 def get_documents(
+    x_workspace_id: Optional[str] = Header(default="default-workspace", alias="X-Workspace-Id"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    docs = db.query(Document).filter(Document.user_id == current_user.id).all()
+    ws_id = x_workspace_id or "default-workspace"
+    docs = db.query(Document).filter(
+        Document.user_id == current_user.id,
+        Document.workspace_id == ws_id
+    ).all()
     return docs
 
 
 @router.delete("/{document_id}")
 def delete_document(
     document_id: int,
+    x_workspace_id: Optional[str] = Header(default="default-workspace", alias="X-Workspace-Id"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    success = delete_document_from_system(db, document_id, current_user.id)
+    ws_id = x_workspace_id or "default-workspace"
+    success = delete_document_from_system(db, document_id, current_user.id, workspace_id=ws_id)
     if not success:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Document with ID {document_id} not found or permission denied."
+            detail=f"Document with ID {document_id} not found in workspace '{ws_id}' or permission denied."
         )
     return {"message": "Document successfully deleted"}

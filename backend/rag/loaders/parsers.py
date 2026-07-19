@@ -23,9 +23,9 @@ def clean_text(text: str) -> str:
             processed = processed.replace(placeholder.strip(), " ")
             text = processed
 
-    # Remove redundant whitespace and newlines
-    text = re.sub(r'\s+', ' ', text)
-    return text.strip()
+    # Fast whitespace normalization
+    text = " ".join(text.split())
+    return text
 
 def parse_pdf(file_path: str) -> List[Dict[str, Any]]:
     pages = []
