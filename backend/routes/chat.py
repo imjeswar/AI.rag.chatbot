@@ -275,7 +275,9 @@ def chat_stream(
 
 
 @router.put("/history/{conversation_id}")
+@router.put("/history/{conversation_id}/")
 def update_conversation(
+
     conversation_id: int,
     request: UpdateConversationRequest,
     x_workspace_id: Optional[str] = Header(default="default-workspace", alias="X-Workspace-Id"),

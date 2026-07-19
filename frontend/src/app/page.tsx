@@ -1411,7 +1411,7 @@ export default function NavigatorOpenPlatform() {
   const saveSelectedDocuments = async (scope: "all" | "selected" | "none", docIds: number[]) => {
     if (!activeConvId) return;
     try {
-      await fetch(`${API_BASE}/chat/history/${activeConvId}`, {
+      const res = await fetch(`${API_BASE}/chat/history/${activeConvId}`, {
         method: "PUT",
         headers: getHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
@@ -1419,17 +1419,20 @@ export default function NavigatorOpenPlatform() {
           selected_document_ids: docIds
         })
       });
-      setConversations(prev =>
-        prev.map(c =>
-          c.id === activeConvId
-            ? { ...c, search_scope: scope, selected_document_ids: docIds }
-            : c
-        )
-      );
+      if (res.ok) {
+        setConversations(prev =>
+          prev.map(c =>
+            c.id === activeConvId
+              ? { ...c, search_scope: scope, selected_document_ids: docIds }
+              : c
+          )
+        );
+      }
     } catch (err) {
-      console.error("Failed to save selected documents:", err);
+      console.warn("Could not synchronize search scope with backend (backend may be offline):", err);
     }
   };
+
 
   const handleSearchScopeChange = (newScope: "all" | "selected" | "none") => {
     setSearchScope(newScope);
