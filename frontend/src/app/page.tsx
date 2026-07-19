@@ -738,7 +738,17 @@ const MessageBubble = React.memo(({
               })}
             </div>
           )}
-          <div className="space-y-1">{renderMessageText(msg.text, isUser)}</div>
+          <div className="space-y-1">
+            {!isUser && (msg.text === "..." || !msg.text) ? (
+              <div className="flex items-center gap-2 text-zinc-400 py-1 font-semibold text-xs select-none">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400" />
+                <span>Synthesizing response...</span>
+              </div>
+            ) : (
+              renderMessageText(msg.text, isUser)
+            )}
+          </div>
+
         </div>
 
         {/* Source Citations, Ratings & Audio Controls (Assistant Only) */}
@@ -1570,9 +1580,20 @@ export default function NavigatorOpenPlatform() {
       sources: stringifiedAttachments,
       created_at: new Date().toISOString()
     };
-    setMessages(prev => [...prev, tempUserMsg]);
 
     const assistantMsgId = Date.now() + 1;
+    const tempAssistantMsg: Message = {
+      id: assistantMsgId,
+      conversation_id: activeConvId || 0,
+      sender: "assistant",
+      text: "...",
+      sources: undefined,
+      confidence: undefined,
+      created_at: new Date().toISOString()
+    };
+
+    setMessages(prev => [...prev, tempUserMsg, tempAssistantMsg]);
+
     let fullAssistantText = "";
     let finalConvId = activeConvId;
 
@@ -1636,19 +1657,18 @@ export default function NavigatorOpenPlatform() {
                   fetchConversations();
                 }
                 
-                const tempAssistantMsg: Message = {
-                  id: assistantMsgId,
-                  conversation_id: finalConvId || 0,
-                  sender: "assistant",
-                  text: "...",
-                  sources: JSON.stringify(data.sources || []),
-                  confidence: data.confidence || 0.8,
-                  created_at: new Date().toISOString()
-                };
-                setMessages(prev => {
-                  const filtered = prev.filter(m => m.id !== assistantMsgId);
-                  return [...filtered, tempAssistantMsg];
-                });
+                setMessages(prev =>
+                  prev.map(m =>
+                    m.id === assistantMsgId
+                      ? {
+                          ...m,
+                          conversation_id: finalConvId || 0,
+                          sources: JSON.stringify(data.sources || []),
+                          confidence: data.confidence || 0.8
+                        }
+                      : m
+                  )
+                );
               } else if (data.text) {
                 tokenQueue.push(data.text);
               }
@@ -1658,6 +1678,7 @@ export default function NavigatorOpenPlatform() {
           }
         }
       }
+
 
       if (bufferInterval) clearInterval(bufferInterval);
       flushBuffer();
@@ -1943,20 +1964,8 @@ export default function NavigatorOpenPlatform() {
             </div>
           )}
 
-          {/* Bot Thinking Loader */}
-          {chatLoading && !messages.some(m => m.sender === "assistant" && m.text !== "...") && (
-            <div className="flex items-start gap-3.5 max-w-3xl mx-auto animate-pulse">
-              <NavigatorAvatar size="sm" />
-              <div className="flex flex-col items-start max-w-[80%]">
-                <div className="bg-white border border-zinc-200/50 text-zinc-400 px-4 py-2.5 rounded-2xl rounded-tl-none shadow-sm flex items-center gap-2">
-                  <Loader2 className="w-3 h-3 animate-spin text-zinc-400" />
-                  <span className="text-xs font-semibold">Querying {activeWorkspaceName} context...</span>
-                </div>
-              </div>
-            </div>
-          )}
-
           <div ref={messageEndRef} />
+
         </div>
 
         {/* BOTTOM INPUT AND ATTACHMENT BOX */}
